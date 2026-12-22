@@ -1,0 +1,191 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Free games and FC season, live</title>
+<style>
+:root{--bg:#fff;--ink:#2f2e2b;--soft:#6f6d68;--line:#e6e4df;--card:#f8f7f4;--accent:#2e6b4f;--on:#fff}
+@media (prefers-color-scheme:dark){:root{--bg:#191919;--ink:#e8e6e1;--soft:#a3a09a;--line:#34332f;--card:#222220;--accent:#8fcfae;--on:#14261d}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "Segoe UI",system-ui,sans-serif}
+main{max-width:1000px;margin:0 auto;padding:16px}
+section{margin:0 0 36px}
+h2{font-size:21px;margin:0 0 4px}
+p{margin:0 0 12px;color:var(--soft)}
+a{color:var(--accent)}
+.row{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 14px}
+button,input{font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:8px;padding:8px 14px;min-height:42px}
+button{cursor:pointer}
+button[aria-pressed=true],.go{background:var(--accent);color:var(--on);border-color:var(--accent)}
+input{flex:1 1 200px;min-width:0}
+input[type=number]{flex:0 0 90px}
+:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:12px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px;display:flex;flex-direction:column;gap:4px;overflow-wrap:anywhere}
+.card strong{font-size:17px;line-height:1.3}
+.card span{color:var(--soft);font-size:14px}
+.card .big{color:var(--ink);font-size:15px}
+.card a{margin-top:auto;padding-top:6px;font-weight:600}
+.bar{height:10px;border-radius:5px;background:var(--line);overflow:hidden;margin:4px 0}
+.bar i{display:block;height:100%;background:var(--accent)}
+label{display:flex;align-items:center;gap:8px;color:var(--soft)}
+small{color:var(--soft)}
+</style>
+</head>
+<body>
+<main>
+<section id="free">
+  <h2>Free games now</h2>
+  <p>Games you can take for free today. Take them before the date. Most of them you can keep.</p>
+  <div class="row" id="shops" role="group" aria-label="Choose a shop"></div>
+  <div class="grid" id="freeList" aria-live="polite">Loading…</div>
+  <small>Free games from <a href="https://www.gamerpower.com" target="_blank" rel="noopener">GamerPower.com</a></small>
+</section>
+
+<section id="find">
+  <h2>Is this game good?</h2>
+  <p>Type a name. You see what critics and players think, and the lowest price now.</p>
+  <form class="row" id="form"><input id="q" type="search" placeholder="For example: Hades" aria-label="Name of the game" required minlength="2"><button class="go">Look</button></form>
+  <div class="grid" id="found" aria-live="polite"></div>
+  <small>PC prices in US dollars from <a href="https://www.cheapshark.com" target="_blank" rel="noopener">CheapShark</a></small>
+</section>
+
+<section id="season">
+  <h2>FC season</h2>
+  <div id="seasonBox"></div>
+  <div class="row">
+    <label>My level <input id="lv" type="number" min="0" max="99" value="1"></label>
+    <label>I want level <input id="want" type="number" min="1" max="99" value="30"></label>
+  </div>
+  <p id="pace" aria-live="polite"></p>
+  <small id="fcNote"></small>
+</section>
+</main>
+<script src="season.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const DAY = 864e5;
+const only = new URLSearchParams(location.search).get("show");
+if (["free", "find", "season"].includes(only))
+  document.querySelectorAll("section").forEach(s => { if (s.id !== only) s.remove(); });
+
+function el(tag, text, cls) {
+  const n = document.createElement(tag);
+  if (text != null) n.textContent = text;
+  if (cls) n.className = cls;
+  return n;
+}
+function link(url, text) {
+  const a = el("a", text);
+  if (/^https:\/\//.test(url)) a.href = url;
+  a.target = "_blank"; a.rel = "noopener";
+  return a;
+}
+const midnight = s => new Date(s.slice(0, 10) + "T00:00:00");
+const today = () => { const d = new Date(); d.setHours(0, 0, 0, 0); return d; };
+const daysTo = s => Math.round((midnight(s) - today()) / DAY);
+const nice = s => midnight(s).toLocaleDateString("en-GB", { day: "numeric", month: "long" });
+
+/* Free games */
+const SHOPS = { All: () => true, Epic: g => /Epic Games Store/.test(g.platforms), Steam: g => /Steam/.test(g.platforms),
+  Phone: g => /Android|iOS/.test(g.platforms), Other: g => !/Epic Games Store|Steam|Android|iOS/.test(g.platforms) };
+let games = [], shop = "All";
+function drawShops() {
+  $("shops").replaceChildren(...Object.keys(SHOPS).map(name => {
+    const b = el("button", name + " (" + games.filter(SHOPS[name]).length + ")");
+    b.type = "button"; b.setAttribute("aria-pressed", name === shop);
+    b.onclick = () => { shop = name; drawShops(); drawFree(); $("shops").children[Object.keys(SHOPS).indexOf(name)].focus(); };
+    return b;
+  }));
+}
+function drawFree() {
+  const list = games.filter(SHOPS[shop]);
+  if (!list.length) return $("freeList").replaceChildren(el("p", "Nothing free here right now. Look again in a few days."));
+  $("freeList").replaceChildren(...list.map(g => {
+    const c = el("div", null, "card");
+    const left = g.end ? daysTo(g.end) : null;
+    c.append(el("strong", g.name));
+    c.append(el("span", left == null ? "No end date given" : left === 0 ? "Last day today" : "Until " + nice(g.end) + " (" + left + (left === 1 ? " day)" : " days)"), left != null && left <= 2 ? "big" : ""));
+    c.append(el("span", g.platforms + (g.worth ? ", normally " + g.worth : "")));
+    c.append(link(g.url, "Get it"));
+    return c;
+  }));
+}
+async function loadFree() {
+  try {
+    const r = await fetch("https://www.gamerpower.com/api/giveaways?type=game&sort-by=date");
+    if (!r.ok) throw 0;
+    games = (await r.json()).map(g => ({
+      name: g.title.replace(/\s*(Key\s+)?Giveaway\s*$/i, "").replace(/\s*\([^)]*\)\s*$/, ""),
+      platforms: g.platforms, worth: g.worth === "N/A" ? "" : g.worth,
+      end: /^\d{4}-/.test(g.end_date) ? g.end_date : null, url: g.open_giveaway_url
+    })).filter(g => !g.end || daysTo(g.end) >= 0)
+      .sort((a, b) => (a.end || "9999").localeCompare(b.end || "9999"));
+    drawShops(); drawFree();
+  } catch {
+    $("freeList").replaceChildren(el("p", "The list does not answer now. Try again later, or look at the shops:"),
+      link("https://store.epicgames.com/en-US/free-games", "Epic Games free games"));
+  }
+}
+
+/* Look up a game */
+async function look(e) {
+  e.preventDefault();
+  const q = $("q").value.trim();
+  if (q.length < 2) return;
+  $("found").replaceChildren(el("p", "Looking…"));
+  try {
+    const r = await fetch("https://www.cheapshark.com/api/1.0/deals?pageSize=40&title=" + encodeURIComponent(q));
+    if (!r.ok) throw 0;
+    const best = new Map();
+    for (const d of await r.json()) {
+      const old = best.get(d.gameID);
+      if (!old || +d.salePrice < +old.salePrice)
+        best.set(d.gameID, { ...d, metacriticScore: Math.max(+d.metacriticScore, old ? +old.metacriticScore : 0) });
+    }
+    const low = q.toLowerCase();
+    const rank = d => { const t = d.title.toLowerCase(); return t === low ? 0 : t.startsWith(low) ? 1 : 2; };
+    const list = [...best.values()].sort((a, b) => rank(a) - rank(b)).slice(0, 6);
+    if (!list.length) return $("found").replaceChildren(el("p", "I found nothing. Check the spelling, or try a shorter name."));
+    $("found").replaceChildren(...list.map(d => {
+      const c = el("div", null, "card");
+      c.append(el("strong", d.title));
+      c.append(el("span", +d.metacriticScore ? "Critics: " + d.metacriticScore + " of 100" : "Critics: no score", "big"));
+      c.append(el("span", +d.steamRatingPercent ? "Players: " + d.steamRatingPercent + "% liked it (Steam)" : "Players: no score", "big"));
+      c.append(el("span", (+d.salePrice === 0 ? "Free now" : "$" + d.salePrice + " now") + (+d.savings > 1 ? ", normally $" + d.normalPrice : "")));
+      c.append(link("https://www.cheapshark.com/redirect?dealID=" + d.dealID, "See the offer"));
+      return c;
+    }));
+  } catch { $("found").replaceChildren(el("p", "The game list does not answer now. Try again later.")); }
+}
+
+/* FC season */
+function drawSeason() {
+  const now = FC.seasons.find(s => daysTo(s.start) <= 0 && daysTo(s.end) > 0);
+  const box = $("seasonBox");
+  if (!now) {
+    box.replaceChildren(el("p", "The dates of the new season are not here yet. Look in the game."));
+    $("pace").textContent = "";
+  } else {
+    const all = (midnight(now.end) - midnight(now.start)) / DAY, left = daysTo(now.end);
+    const bar = el("div", null, "bar"), fill = el("i");
+    fill.style.width = Math.round((all - left) / all * 100) + "%"; bar.append(fill);
+    const parts = [el("strong", now.name + ": " + left + (left === 1 ? " day left" : " days left")), bar,
+      el("p", "It ends on " + nice(now.end) + " and has " + now.levels + " levels.")];
+    const ev = FC.events.filter(e => daysTo(e.end) > 0).map(e => daysTo(e.start) <= 0 ? e.name + " until " + nice(e.end) : e.name + " from " + nice(e.start));
+    if (ev.length) parts.push(el("p", "Events: " + ev.join(", ") + "."));
+    box.replaceChildren(...parts);
+    const need = (+$("want").value || 0) - (+$("lv").value || 0);
+    $("pace").textContent = need <= 0 ? "You made it. Enjoy the reward." :
+      "You need about " + (Math.ceil(need / Math.max(1, left / 7) * 10) / 10) + " levels a week.";
+  }
+  $("fcNote").replaceChildren("Unofficial. Dates checked on " + nice(FC.checked) + ". ", link(FC.news, "EA news"));
+}
+
+if ($("free")) loadFree();
+if ($("find")) $("form").addEventListener("submit", look);
+if ($("season")) { drawSeason(); $("lv").oninput = $("want").oninput = drawSeason; }
+</script>
+</body>
+</html>
